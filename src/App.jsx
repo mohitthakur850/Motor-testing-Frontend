@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import axios from "axios";
+import axiosLibrary from "axios";
 import "./App.css";
 
 const API = "http://127.0.0.1:8000";
+const axios = axiosLibrary.create();
+let localAccessKey = "";
+axios.interceptors.request.use(config => {
+  if (new URL(config.url, API).origin !== API) throw new Error("Only the local backend is allowed");
+  if (!localAccessKey) throw new Error("Enter the access key shown in the local backend terminal.");
+  config.headers["X-Vending-Key"] = localAccessKey;
+  return config;
+});
 const MOTORS = Array.from({ length: 6 }, (_, i) =>
   Array.from({ length: i < 3 ? 5 : 10 }, (_, j) => (i + 1) * 100 + j)
 ).flat();
@@ -256,6 +264,8 @@ function localMathAnswer(question) {
 
 export default function App() {
   const [ip, setIp] = useState("");
+  const [accessKey, setAccessKey] = useState("");
+  const [onSite, setOnSite] = useState(false);
   const [connected, setConnected] = useState(false);
   const [details, setDetails] = useState(null);
   const [screen, setScreen] = useState("UNKNOWN");
@@ -489,6 +499,14 @@ export default function App() {
   const connect = () => action(async () => {
     disarmBatch();
     if (!ip.trim()) { setMessage("Enter machine IP"); return; }
+    if (!accessKey.trim() || !onSite) { setMessage("Enter the local backend access key and confirm the authorized on-site machine."); return; }
+    localAccessKey = accessKey.trim();
+    try {
+      await axios.get(`${API}/health`, { timeout: 10000 });
+    } catch (e) {
+      if (!e.response) throw new Error("Local backend unavailable. Start Python on this laptop and allow Local Network Access for this website.");
+      throw e;
+    }
     const data = await post("/connect");
     tracking.current = null; setTrackingNote(""); setCurrentMotor(null);
     setHistoryReady(false);
@@ -510,7 +528,7 @@ export default function App() {
     disarmBatch();
     tracking.current = null; setTrackingNote(""); setCurrentMotor(null);
     setHistoryReady(false); setConnected(false); setDetails(null); setScreen("UNKNOWN"); setMonitoring(false); setEvents([]);
-    setMessage("Dashboard disconnected (ADB may remain connected).");
+    setMessage("Dashboard disconnected. Enter the next approved machine IP and click Save & Connect. ADB may remain connected.");
   };
   const checkScreen = () => action(async () => {
     const data = await readScreen();
@@ -747,10 +765,17 @@ export default function App() {
   const observed = Object.keys(statuses).filter(m => statuses[m] !== "PENDING").length;
   return <div className="dashboard">
     <header><h1>Vending Motor Batch Testing</h1><p>45 bins · 45 native cycles per bin · Local Wi-Fi</p></header>
-    <section className="panel"><h2>Machine Connection</h2>
+    <section className="panel connection-panel"><h2>Machine Connection Settings</h2>
+      <p className="muted">Run the Python backend on this laptop and connect it to the same trusted Wi-Fi as the vending machine. Allow local network access when your browser asks.</p>
+      <div className="settings-fields">
+        <label>Vending machine IPv4 address<input value={ip} placeholder="e.g. 192.168.1.105" disabled={connected || busy || !!pending} onChange={e => setIp(e.target.value)} autoComplete="off" /></label>
+        <label>ADB port<input value="5555" readOnly aria-label="ADB port (fixed by existing machine service)" /></label>
+        <label>Local backend access key<input type="password" value={accessKey} placeholder="Copy the key from your backend terminal" disabled={connected || busy || !!pending} onChange={e => setAccessKey(e.target.value)} autoComplete="off" /></label>
+      </div>
+      <p className="muted">Backend: http://127.0.0.1:8000 · The access key is kept in this tab only.</p>
+      <label className="onsite-check"><input type="checkbox" checked={onSite} disabled={connected || busy || !!pending} onChange={e => setOnSite(e.target.checked)} /> I am on-site and this is an authorized maintenance machine on the trusted local network.</label>
       <div className="connection">
-        <input value={ip} placeholder="Configured machine IPv4 address" disabled={connected || busy || !!pending} onChange={e => setIp(e.target.value)} />
-        <button onClick={connect} disabled={connected || busy || !!pending}>Connect Machine</button>
+        <button onClick={connect} disabled={connected || busy || !!pending || !ip.trim() || !accessKey.trim() || !onSite}>Save &amp; Connect</button>
         <button className="secondary" onClick={disconnect} disabled={!connected || busy || !!pending}>Disconnect</button>
         <button className="secondary" onClick={checkScreen} disabled={!connected || busy}>Check Screen</button>
       </div>
